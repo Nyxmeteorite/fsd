@@ -1,7 +1,37 @@
 import path from "node:path";
 import mammoth from "mammoth";
-import { PDFParse } from "pdf-parse";
 import { HttpError } from "./middleware/errors.js";
+
+let pdfParsePromise = null;
+
+/** Lazy-load pdf-parse with minimal DOMMatrix/canvas fallbacks for serverless runtimes without @napi-rs/canvas. */
+function loadPdfParse() {
+  if (!pdfParsePromise) {
+    if (typeof globalThis.DOMMatrix === "undefined") {
+      globalThis.DOMMatrix = class DOMMatrix {
+        constructor() {
+          this.a = 1;
+          this.b = 0;
+          this.c = 0;
+          this.d = 1;
+          this.e = 0;
+          this.f = 0;
+        }
+        translate() { return this; }
+        scale() { return this; }
+        preMultiplySelf() { return this; }
+      };
+    }
+    if (typeof globalThis.ImageData === "undefined") {
+      globalThis.ImageData = class ImageData {};
+    }
+    if (typeof globalThis.Path2D === "undefined") {
+      globalThis.Path2D = class Path2D { addPath() {} };
+    }
+    pdfParsePromise = import("pdf-parse");
+  }
+  return pdfParsePromise;
+}
 
 const MAX_CHARS = 400_000;
 
@@ -21,6 +51,7 @@ export async function extractText(buffer, filename) {
     text = buffer.toString("utf8");
   } else if (ext === ".pdf") {
     if (buffer.subarray(0, 5).toString("latin1") !== "%PDF-") throw new HttpError(415, "That file is not a valid PDF.");
+    const { PDFParse } = await loadPdfParse();
     const parser = new PDFParse({ data: new Uint8Array(buffer) });
     try {
       const result = await parser.getText();

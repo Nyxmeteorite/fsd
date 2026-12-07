@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createClient } from "@libsql/client";
+import { createClient as createWebClient } from "@libsql/client/web";
 
 /* ---------------------------------------------------------------------------
  *  Database access.
@@ -51,35 +51,52 @@ const num = (v) => (typeof v === "bigint" ? Number(v) : v);
 
 /** Open (and create / migrate) the database. Pass ":memory:" for tests. */
 export function openDb(target, { authToken = "" } = {}) {
-  let client;
-  if (target === ":memory:") {
-    client = createClient({ url: ":memory:" });
-  } else if (isRemoteUrl(target)) {
-    if (!authToken) throw new Error("A database auth token is required for the hosted database (TURSO_AUTH_TOKEN).");
-    client = createClient({ url: target, authToken });
-  } else {
-    const file = path.resolve(target);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    client = createClient({ url: `file:${file.replace(/\\/g, "/")}` });
-  }
-
   const remote = isRemoteUrl(target);
+  let client = null;
+
+  async function initClient() {
+    if (client) return client;
+    if (remote) {
+      if (!authToken) throw new Error("A database auth token is required for the hosted database (TURSO_AUTH_TOKEN).");
+      client = createWebClient({ url: target, authToken });
+      return client;
+    }
+    // Load the native SQLite driver only for local/in-memory databases so serverless deploys stay pure JS.
+    const { createClient } = await import("@libsql/client");
+    if (target === ":memory:") {
+      client = createClient({ url: ":memory:" });
+    } else {
+      const file = path.resolve(target);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      client = createClient({ url: `file:${file.replace(/\\/g, "/")}` });
+    }
+    return client;
+  }
 
   /** Run the schema. Hosted databases run all statements as one transaction. */
   async function migrate() {
+    const dbClient = await initClient();
     // A hosted database enforces foreign keys itself; locally it must be switched on.
-    if (!remote) await client.execute("PRAGMA foreign_keys = ON");
+    if (!remote) await dbClient.execute("PRAGMA foreign_keys = ON");
     const statements = SCHEMA.split(";").map((s) => s.trim()).filter(Boolean);
-    await client.batch(statements.map((sql) => ({ sql, args: [] })), "write");
+    await dbClient.batch(statements.map((sql) => ({ sql, args: [] })), "write");
   }
 
-  const migratePromise = migrate().catch((err) => {
-    console.error("[db] could not prepare the database:", err?.message);
-    throw err;
-  });
+  let migratePromise = null;
+
+  function ensureMigrated() {
+    if (!migratePromise) {
+      migratePromise = migrate().catch((err) => {
+        console.error("[db] could not prepare the database:", err?.message);
+        migratePromise = null;
+        throw err;
+      });
+    }
+    return migratePromise;
+  }
 
   async function execute(sql, args) {
-    await migratePromise;
+    await ensureMigrated();
     return client.execute({ sql, args });
   }
 
@@ -100,10 +117,10 @@ export function openDb(target, { authToken = "" } = {}) {
     },
     /** Run several writes as one transaction. stmts: [{ sql, args }] */
     async batch(stmts) {
-      await migratePromise;
+      await ensureMigrated();
       await client.batch(stmts.map((s) => ({ sql: s.sql, args: s.args ?? [] })), "write");
     },
     remote,
-    close: () => client.close(),
+    close: () => client?.close?.(),
   };
 }

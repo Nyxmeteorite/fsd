@@ -25,13 +25,21 @@ function boot() {
 
 export default function handler(req, res) {
   appPromise ??= Promise.resolve().then(boot);
-  appPromise.then(
-    (app) => app(req, res),
-    (err) => {
-      console.error("[api] startup error:", err?.message);
-      res.statusCode = 500;
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ error: "The server is not set up correctly: " + err.message }));
-    }
-  );
+  return new Promise((resolve) => {
+    res.once("finish", resolve);
+    res.once("close", resolve);
+    appPromise
+      .then((app) => app(req, res))
+      .catch((err) => {
+        console.error("[api] startup error:", err?.message);
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ error: "The server is not set up correctly: " + err.message }));
+        } else {
+          res.end();
+        }
+        resolve();
+      });
+  });
 }
