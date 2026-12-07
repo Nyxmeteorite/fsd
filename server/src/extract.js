@@ -4,31 +4,41 @@ import { HttpError } from "./middleware/errors.js";
 
 let pdfParsePromise = null;
 
-/** Lazy-load pdf-parse with minimal DOMMatrix/canvas fallbacks for serverless runtimes without @napi-rs/canvas. */
+/** Lazy-load pdf-parse with DOMMatrix/worker fallbacks for serverless runtimes without @napi-rs/canvas. */
 function loadPdfParse() {
   if (!pdfParsePromise) {
-    if (typeof globalThis.DOMMatrix === "undefined") {
-      globalThis.DOMMatrix = class DOMMatrix {
-        constructor() {
-          this.a = 1;
-          this.b = 0;
-          this.c = 0;
-          this.d = 1;
-          this.e = 0;
-          this.f = 0;
+    pdfParsePromise = (async () => {
+      if (typeof globalThis.DOMMatrix === "undefined") {
+        globalThis.DOMMatrix = class DOMMatrix {
+          constructor() {
+            this.a = 1;
+            this.b = 0;
+            this.c = 0;
+            this.d = 1;
+            this.e = 0;
+            this.f = 0;
+          }
+          translate() { return this; }
+          scale() { return this; }
+          preMultiplySelf() { return this; }
+        };
+      }
+      if (typeof globalThis.ImageData === "undefined") {
+        globalThis.ImageData = class ImageData {};
+      }
+      if (typeof globalThis.Path2D === "undefined") {
+        globalThis.Path2D = class Path2D { addPath() {} };
+      }
+      // Preload pdfjs worker in-process so serverless bundlers trace it and avoid dynamic ./pdf.worker.mjs import failures.
+      if (!globalThis.pdfjsWorker) {
+        try {
+          globalThis.pdfjsWorker = await import("pdfjs-dist/legacy/build/pdf.worker.mjs");
+        } catch {
+          /* fall back to pdfjs default worker lookup */
         }
-        translate() { return this; }
-        scale() { return this; }
-        preMultiplySelf() { return this; }
-      };
-    }
-    if (typeof globalThis.ImageData === "undefined") {
-      globalThis.ImageData = class ImageData {};
-    }
-    if (typeof globalThis.Path2D === "undefined") {
-      globalThis.Path2D = class Path2D { addPath() {} };
-    }
-    pdfParsePromise = import("pdf-parse");
+      }
+      return import("pdf-parse");
+    })();
   }
   return pdfParsePromise;
 }
@@ -56,7 +66,8 @@ export async function extractText(buffer, filename) {
     try {
       const result = await parser.getText();
       text = result.text || "";
-    } catch {
+    } catch (err) {
+      console.error("[extract] pdf parse failed:", err?.message || err);
       throw new HttpError(422, "Could not read that PDF. It may be corrupted or password-protected.");
     } finally {
       await parser.destroy().catch(() => {});
