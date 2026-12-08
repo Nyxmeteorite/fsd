@@ -9,13 +9,6 @@
 export const team = {
   members: [
     {
-      name: "Gnanendra V",
-      rollNo: "1BM26CS572-T",
-      role: "Team Lead, UI/UX & front-end architecture",
-      contribution:
-        "Designed wireframes, built the workspace layout, chat & flashcard modules.",
-    },
-    {
       name: "Chaithanya J",
       rollNo: "1BM26CS408-T",
       role: "Front-end developer, study tools",
@@ -28,6 +21,13 @@ export const team = {
       role: "Front-end developer, dashboard & auth",
       contribution:
         "Built the study dashboard, focus timer and sign-in / sign-up flows.",
+    },
+    {
+      name: "Gnanendra V",
+      rollNo: "1BM26CS572-T",
+      role: "UI/UX & front-end architecture",
+      contribution:
+        "Designed wireframes, built the workspace layout, chat & flashcard modules.",
     },
     {
       name: "Preetish Asthana",
